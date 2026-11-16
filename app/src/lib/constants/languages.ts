@@ -2,7 +2,7 @@
  * Supported languages for voice generation, per engine.
  *
  * Qwen3-TTS supports 10 languages.
- * LuxTTS is English-only.
+ * LuxTTS can synthesize Chinese text, but is English-focused.
  * Chatterbox Multilingual supports 23 languages.
  * Chatterbox Turbo is English-only.
  * Kokoro supports 8 languages.
@@ -40,7 +40,7 @@ export type LanguageCode = keyof typeof ALL_LANGUAGES;
 /** Per-engine supported language codes. */
 export const ENGINE_LANGUAGES: Record<string, readonly LanguageCode[]> = {
   qwen: ['zh', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'pt', 'es', 'it'],
-  luxtts: ['en'],
+  luxtts: ['zh', 'en'],
   chatterbox: [
     'ar',
     'da',

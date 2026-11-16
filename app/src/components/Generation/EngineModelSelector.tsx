@@ -35,7 +35,7 @@ const ENGINE_DESCRIPTIONS: Record<string, string> = {
   qwen: 'Multi-language, two sizes',
   qwen_custom_voice: '9 preset voices, instruct control',
   qwen_voice_design: 'Voices described in plain language',
-  luxtts: 'Fast, English-focused',
+  luxtts: 'Fast, English-focused; Chinese experimental',
   chatterbox: '23 languages, incl. Hebrew',
   chatterbox_turbo: 'English, [laugh] [cough] tags',
   tada: 'HumeAI, 700s+ coherent audio',
@@ -44,7 +44,7 @@ const ENGINE_DESCRIPTIONS: Record<string, string> = {
 };
 
 /** Engines that only support English and should force language to 'en' on select. */
-const ENGLISH_ONLY_ENGINES = new Set(['luxtts', 'chatterbox_turbo']);
+const ENGLISH_ONLY_ENGINES = new Set(['chatterbox_turbo']);
 
 /** Engines that support cloned (reference audio) profiles. */
 const CLONING_ENGINES = new Set([

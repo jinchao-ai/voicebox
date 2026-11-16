@@ -75,6 +75,46 @@ def test_force_cpu_does_not_need_torch(monkeypatch):
     """The override is honoured before torch is imported, so it works on a
     broken/incompatible torch install — which is the case it exists for."""
     _set_override(monkeypatch, "1")
-    monkeypatch.setitem(sys.modules, "torch", None)  # makes `import torch` raise
+    monkeypatch.setitem(sys.modules, "torch", None)
 
     assert get_torch_device() == "cpu"
+
+
+class _FakeMusa:
+    @staticmethod
+    def is_available() -> bool:
+        return True
+
+
+class _FakeMusaTorch:
+    class cuda:
+        @staticmethod
+        def is_available() -> bool:
+            return False
+
+    musa = _FakeMusa
+
+
+@pytest.mark.parametrize("allow_musa,expected", [(False, "cpu"), (True, "musa")])
+def test_musa_requires_backend_opt_in(monkeypatch, allow_musa, expected):
+    monkeypatch.delenv(FORCE_CPU_ENV_VAR, raising=False)
+    monkeypatch.setitem(sys.modules, "torch", _FakeMusaTorch)
+    monkeypatch.setitem(sys.modules, "torch_musa", object())
+
+    assert get_torch_device(allow_musa=allow_musa) == expected
+
+
+def test_force_cpu_wins_over_musa(monkeypatch):
+    monkeypatch.setenv(FORCE_CPU_ENV_VAR, "1")
+    monkeypatch.setitem(sys.modules, "torch", _FakeMusaTorch)
+    monkeypatch.setitem(sys.modules, "torch_musa", object())
+
+    assert get_torch_device(allow_musa=True) == "cpu"
+
+
+def test_musa_missing_falls_back_to_cpu(monkeypatch):
+    monkeypatch.delenv(FORCE_CPU_ENV_VAR, raising=False)
+    monkeypatch.setitem(sys.modules, "torch", _FakeMusaTorch)
+    monkeypatch.setitem(sys.modules, "torch_musa", None)
+
+    assert get_torch_device(allow_musa=True) == "cpu"

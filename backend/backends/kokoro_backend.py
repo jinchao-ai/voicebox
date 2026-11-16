@@ -24,6 +24,8 @@ import numpy as np
 
 from . import TTSBackend
 from .base import (
+    empty_device_cache,
+    manual_seed,
     get_torch_device,
     combine_voice_prompts as _combine_voice_prompts,
     model_load_progress,
@@ -132,7 +134,7 @@ class KokoroTTSBackend:
 
     def _get_device(self) -> str:
         """Select device. Kokoro supports CUDA and CPU. MPS needs fallback env var."""
-        device = get_torch_device(allow_mps=False)
+        device = get_torch_device(allow_mps=False, allow_musa=True)
         # Kokoro can use MPS but requires PYTORCH_ENABLE_MPS_FALLBACK=1
         # For now, skip MPS to avoid user confusion — CPU is already realtime
         return device
@@ -176,8 +178,18 @@ class KokoroTTSBackend:
             logger.info(f"Loading Kokoro-82M on {device}...")
 
             self._model = KModel(repo_id=KOKORO_HF_REPO).to(device).eval()
+            if device == "musa":
+                self._patch_musa_stft()
 
         logger.info("Kokoro-82M loaded successfully")
+
+    def _patch_musa_stft(self) -> None:
+        """Run Kokoro's complex inverse STFT on CPU for MUSA compatibility."""
+        stft = self._model.decoder.generator.stft
+        inverse = stft.inverse
+        stft.inverse = lambda magnitude, phase: inverse(
+            magnitude.cpu(), phase.cpu()
+        ).to(magnitude.device)
 
     def _get_pipeline(self, lang_code: str):
         """Get or create a KPipeline for the given language code."""
@@ -202,10 +214,7 @@ class KokoroTTSBackend:
             self._model = None
             self._pipelines.clear()
 
-            import torch
-
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            empty_device_cache(self.device)
 
             logger.info("Kokoro unloaded")
 
@@ -268,9 +277,7 @@ class KokoroTTSBackend:
             import torch
 
             if seed is not None:
-                torch.manual_seed(seed)
-                if torch.cuda.is_available():
-                    torch.cuda.manual_seed(seed)
+                manual_seed(seed, self.device)
 
             pipeline = self._get_pipeline(language)
 

@@ -64,6 +64,13 @@ async def health():
 
     has_cuda = torch.cuda.is_available()
     has_mps = hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+    has_musa = False
+    try:
+        import torch_musa  # noqa: F401 -- registers the MUSA device namespace
+
+        has_musa = hasattr(torch, "musa") and torch.musa.is_available()
+    except (ImportError, RuntimeError):
+        pass
 
     has_xpu = False
     xpu_name = None
@@ -99,7 +106,7 @@ async def health():
 
         _compatible, gpu_compat_warning = check_cuda_compatibility()
 
-    gpu_available = has_cuda or has_mps or has_xpu or has_directml or backend_type == "mlx"
+    gpu_available = has_cuda or has_musa or has_mps or has_xpu or has_directml or backend_type == "mlx"
 
     gpu_type = None
     if has_cuda:
@@ -109,6 +116,11 @@ async def health():
             gpu_type = f"CUDA ({torch.cuda.get_device_name(0)})"
     elif has_mps:
         gpu_type = "MPS (Apple Silicon)"
+    elif has_musa:
+        try:
+            gpu_type = f"MUSA ({torch.musa.get_device_name(0)})"
+        except Exception:
+            gpu_type = "MUSA"
     elif backend_type == "mlx":
         gpu_type = "Metal (Apple Silicon via MLX)"
     elif has_xpu:
@@ -124,6 +136,11 @@ async def health():
             vram_used = torch.xpu.memory_allocated() / 1024 / 1024
         except Exception:
             pass  # memory_allocated() may not be available on all IPEX versions
+    elif has_musa:
+        try:
+            vram_used = torch.musa.memory_allocated() / 1024 / 1024
+        except Exception:
+            pass
 
     model_loaded = False
     model_size = None
@@ -175,6 +192,8 @@ async def health():
             default_variant = "cuda"
     elif has_xpu:
         default_variant = "xpu"
+    elif has_musa:
+        default_variant = "musa"
 
     return models.HealthResponse(
         status="healthy",

@@ -5,6 +5,8 @@ PyTorch backend implementation for TTS and STT.
 from typing import Optional, List, Tuple
 import asyncio
 import logging
+import os
+from pathlib import Path
 import torch
 import numpy as np
 
@@ -46,26 +48,36 @@ class PyTorchTTSBackend:
 
     def _get_model_path(self, model_size: str) -> str:
         """
-        Get the HuggingFace Hub model ID.
+        Get the local model path or HuggingFace Hub model ID.
 
         Args:
             model_size: Model size (1.7B or 0.6B)
 
         Returns:
-            HuggingFace Hub model ID
+            Local model path or HuggingFace Hub model ID
         """
         hf_model_map = {
             "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
             "0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
         }
+        local_path_env_map = {
+            "1.7B": "VOICEBOX_QWEN_1_7B_MODEL_PATH",
+            "0.6B": "VOICEBOX_QWEN_0_6B_MODEL_PATH",
+        }
 
         if model_size not in hf_model_map:
             raise ValueError(f"Unknown model size: {model_size}")
 
-        return hf_model_map[model_size]
+        return os.environ.get(local_path_env_map[model_size], hf_model_map[model_size])
 
     def _is_model_cached(self, model_size: str) -> bool:
-        return is_model_cached(self._get_model_path(model_size))
+        model_path = self._get_model_path(model_size)
+        if os.path.isdir(model_path):
+            return any(
+                path.is_file() and path.suffix in {".safetensors", ".bin"}
+                for path in Path(model_path).rglob("*")
+            )
+        return is_model_cached(model_path)
 
     async def load_model_async(self, model_size: Optional[str] = None):
         """
@@ -180,10 +192,13 @@ class PyTorchTTSBackend:
             # state. Forcing offline here (issue #462) regressed online
             # users whose libraries issue legitimate metadata lookups
             # during voice-prompt creation.
+            x_vector_only_mode = os.environ.get(
+                "VOICEBOX_QWEN_X_VECTOR_ONLY_MODE", "0"
+            ).lower() in {"1", "true", "yes"}
             return self.model.create_voice_clone_prompt(
                 ref_audio=str(audio_path),
                 ref_text=reference_text,
-                x_vector_only_mode=False,
+                x_vector_only_mode=x_vector_only_mode,
             )
 
         # Run blocking operation in thread pool

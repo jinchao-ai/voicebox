@@ -350,11 +350,11 @@ def _get_non_qwen_tts_configs() -> list[ModelConfig]:
     return [
         ModelConfig(
             model_name="luxtts",
-            display_name="LuxTTS (Fast, CPU-friendly)",
+            display_name="LuxTTS (Fast, Chinese experimental)",
             engine="luxtts",
             hf_repo_id="YatharthS/LuxTTS",
             size_mb=300,
-            languages=["en"],
+            languages=["zh", "en"],
         ),
         ModelConfig(
             model_name="chatterbox-tts",

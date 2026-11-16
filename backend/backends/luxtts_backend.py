@@ -7,7 +7,12 @@ Wraps the LuxTTS (ZipVoice) model for zero-shot voice cloning.
 
 import asyncio
 import logging
+import os
+import threading
+from contextlib import ExitStack
+from pathlib import Path
 from typing import Optional, Tuple
+from unittest.mock import patch
 
 import numpy as np
 
@@ -26,6 +31,36 @@ logger = logging.getLogger(__name__)
 
 # HuggingFace repo for model weight detection
 LUXTTS_HF_REPO = "YatharthS/LuxTTS"
+_LUXTTS_LOAD_LOCK = threading.Lock()
+
+
+def _local_model_path() -> str | None:
+    value = os.environ.get("VOICEBOX_LUXTTS_MODEL_PATH")
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    required = (
+        "config.json",
+        "tokens.txt",
+        "text_encoder.onnx",
+        "fm_decoder.onnx",
+        "vocoder/config.yaml",
+        "vocoder/vocos.bin",
+    )
+    missing = [name for name in required if not (path / name).is_file()]
+    if missing:
+        raise FileNotFoundError(f"LuxTTS local model missing: {', '.join(missing)}")
+    return str(path)
+
+
+def _local_whisper_path() -> str | None:
+    value = os.environ.get("VOICEBOX_LUXTTS_WHISPER_MODEL_PATH")
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    if not path.is_dir():
+        raise FileNotFoundError(f"LuxTTS local Whisper model does not exist: {path}")
+    return str(path)
 
 
 class LuxTTSBackend:
@@ -49,9 +84,11 @@ class LuxTTSBackend:
         return self._device
 
     def _get_model_path(self, model_size: str) -> str:
-        return LUXTTS_HF_REPO
+        return _local_model_path() or LUXTTS_HF_REPO
 
     def _is_model_cached(self, model_size: str = "default") -> bool:
+        if _local_model_path():
+            return True
         return is_model_cached(
             LUXTTS_HF_REPO,
             weight_extensions=(".pt", ".safetensors", ".onnx", ".bin"),
@@ -65,28 +102,47 @@ class LuxTTSBackend:
         await asyncio.to_thread(self._load_model_sync)
 
     def _load_model_sync(self):
-        model_name = "luxtts"
-        is_cached = self._is_model_cached()
+        with _LUXTTS_LOAD_LOCK:
+            if self.model is not None:
+                return
 
-        with model_load_progress(model_name, is_cached):
-            from zipvoice.luxvoice import LuxTTS
+            model_name = "luxtts"
+            is_cached = self._is_model_cached()
 
-            device = self.device
-            logger.info(f"Loading LuxTTS on {device}...")
+            with model_load_progress(model_name, is_cached):
+                from zipvoice.luxvoice import LuxTTS
 
-            if device == "cpu":
-                import os
+                device = self.device
+                model_path = self._get_model_path(self.model_size)
+                if device != "cpu" and model_path != LUXTTS_HF_REPO:
+                    raise RuntimeError("VOICEBOX_LUXTTS_MODEL_PATH is supported only for CPU inference")
+                logger.info("Loading LuxTTS on %s from %s...", device, model_path)
 
-                threads = os.cpu_count() or 4
-                self.model = LuxTTS(
-                    model_path=LUXTTS_HF_REPO,
-                    device="cpu",
-                    threads=min(threads, 8),
-                )
-            else:
-                self.model = LuxTTS(model_path=LUXTTS_HF_REPO, device=device)
+                with ExitStack() as patches:
+                    if device == "cpu" and model_path != LUXTTS_HF_REPO:
+                        patches.enter_context(
+                            patch("zipvoice.modeling_utils.snapshot_download", return_value=model_path)
+                        )
+                    whisper_path = _local_whisper_path()
+                    if device == "cpu" and whisper_path:
+                        from transformers import pipeline
 
-        logger.info("LuxTTS loaded successfully")
+                        patches.enter_context(
+                            patch(
+                                "zipvoice.modeling_utils.pipeline",
+                                side_effect=lambda task, model, device: pipeline(
+                                    task, model=whisper_path, device=device
+                                ),
+                            )
+                        )
+
+                    if device == "cpu":
+                        threads = os.cpu_count() or 4
+                        self.model = LuxTTS(model_path=model_path, device="cpu", threads=min(threads, 8))
+                    else:
+                        self.model = LuxTTS(model_path=model_path, device=device)
+
+            logger.info("LuxTTS loaded successfully")
 
     def unload_model(self) -> None:
         """Unload model to free memory."""
@@ -154,7 +210,7 @@ class LuxTTSBackend:
         Args:
             text: Text to synthesize
             voice_prompt: Encoded prompt dict from encode_prompt()
-            language: Language code (LuxTTS is English-focused)
+            language: Language code for the generated text (the model does not use a language hint)
             seed: Random seed for reproducibility
             instruct: Not supported by LuxTTS (ignored)
 

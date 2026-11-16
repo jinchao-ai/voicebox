@@ -107,6 +107,7 @@ def get_torch_device(
     allow_xpu: bool = False,
     allow_directml: bool = False,
     allow_mps: bool = False,
+    allow_musa: bool = False,
     force_cpu_on_mac: bool = False,
 ) -> str:
     """
@@ -116,6 +117,7 @@ def get_torch_device(
         allow_xpu: Check for Intel XPU (IPEX) support.
         allow_directml: Check for DirectML (Windows) support.
         allow_mps: Allow MPS (Apple Silicon). If False, MPS falls back to CPU.
+        allow_musa: Allow MUSA when torch_musa is installed. If False, MUSA falls back to CPU.
         force_cpu_on_mac: Force CPU on macOS regardless of GPU availability.
 
     The VOICEBOX_FORCE_CPU override wins over every other candidate, and is
@@ -135,6 +137,15 @@ def get_torch_device(
 
     if torch.cuda.is_available():
         return "cuda"
+
+    if allow_musa:
+        try:
+            import torch_musa  # noqa: F401
+
+            if hasattr(torch, "musa") and torch.musa.is_available():
+                return "musa"
+        except (ImportError, RuntimeError):
+            pass
 
     if allow_xpu:
         try:
@@ -206,7 +217,7 @@ def check_cuda_compatibility() -> tuple[bool, str | None]:
 
 def empty_device_cache(device: str) -> None:
     """
-    Free cached memory and unreferenced tensors on the given device (CUDA, XPU, MPS, CPU).
+    Free cached memory and unreferenced tensors on the given device (CUDA, MUSA, XPU, MPS, CPU).
 
     Backends call this after model unloading and post-generation cleanup to return
     memory to the OS and prevent process heap accumulation.
@@ -218,6 +229,8 @@ def empty_device_cache(device: str) -> None:
 
     if device == "cuda" and torch.cuda.is_available():
         torch.cuda.empty_cache()
+    elif device == "musa" and hasattr(torch, "musa") and torch.musa.is_available():
+        torch.musa.empty_cache()
     elif device == "xpu" and hasattr(torch, "xpu"):
         torch.xpu.empty_cache()
     elif device == "mps" and torch.backends.mps.is_available() and hasattr(torch.mps, "empty_cache"):
@@ -248,7 +261,7 @@ def manual_seed(seed: int, device: str) -> None:
     """
     Set the random seed on both CPU and the active accelerator.
 
-    Covers CUDA and Intel XPU so that generation is reproducible
+    Covers CUDA, MUSA, and Intel XPU so that generation is reproducible
     regardless of which GPU backend is in use.
     """
     import torch
@@ -256,6 +269,8 @@ def manual_seed(seed: int, device: str) -> None:
     torch.manual_seed(seed)
     if device == "cuda" and torch.cuda.is_available():
         torch.cuda.manual_seed(seed)
+    elif device == "musa" and hasattr(torch, "musa") and torch.musa.is_available():
+        torch.musa.manual_seed(seed)
     elif device == "xpu" and hasattr(torch, "xpu"):
         torch.xpu.manual_seed(seed)
 
