@@ -302,47 +302,47 @@ async def generate_audio_sync(
     from ..utils.chunked_tts import generate_chunked
     from ..utils.audio import has_tts_runaway, normalize_audio, trim_tts_output
     from . import tts
+    from .task_queue import generation_operation_gate
 
     bg_db = next(get_db())
     tts_model = None
     try:
-        tts_model = get_tts_backend_for_engine(engine)
-        await load_engine_model(engine, model_size)
+        async with generation_operation_gate():
+            tts_model = get_tts_backend_for_engine(engine)
+            await load_engine_model(engine, model_size)
 
-        voice_prompt = await profiles.create_voice_prompt_for_profile(
-            profile_id,
-            bg_db,
-            use_cache=True,
-            engine=engine,
-        )
+            voice_prompt = await profiles.create_voice_prompt_for_profile(
+                profile_id,
+                bg_db,
+                use_cache=True,
+                engine=engine,
+            )
+
+            trim_fn = trim_tts_output if engine_needs_trim(engine) else None
+            runaway_detector = has_tts_runaway if engine_retries_runaway(engine) else None
+
+            gen_kwargs: dict = dict(
+                language=language,
+                seed=seed,
+                instruct=instruct,
+                trim_fn=trim_fn,
+                runaway_detector=runaway_detector,
+            )
+            if max_chunk_chars is not None:
+                gen_kwargs["max_chunk_chars"] = max_chunk_chars
+            if crossfade_ms is not None:
+                gen_kwargs["crossfade_ms"] = crossfade_ms
+
+            audio, sample_rate = await generate_chunked(
+                tts_model, text, voice_prompt, **gen_kwargs
+            )
+
+            if normalize:
+                audio = normalize_audio(audio)
+
+            return tts.audio_to_wav_bytes(audio, sample_rate)
     finally:
         bg_db.close()
-
-    trim_fn = trim_tts_output if engine_needs_trim(engine) else None
-    runaway_detector = has_tts_runaway if engine_retries_runaway(engine) else None
-
-    gen_kwargs: dict = dict(
-        language=language,
-        seed=seed,
-        instruct=instruct,
-        trim_fn=trim_fn,
-        runaway_detector=runaway_detector,
-    )
-    if max_chunk_chars is not None:
-        gen_kwargs["max_chunk_chars"] = max_chunk_chars
-    if crossfade_ms is not None:
-        gen_kwargs["crossfade_ms"] = crossfade_ms
-
-    try:
-        audio, sample_rate = await generate_chunked(
-            tts_model, text, voice_prompt, **gen_kwargs
-        )
-
-        if normalize:
-            audio = normalize_audio(audio)
-
-        return tts.audio_to_wav_bytes(audio, sample_rate)
-    finally:
         release_generation_memory(tts_model)
 
 

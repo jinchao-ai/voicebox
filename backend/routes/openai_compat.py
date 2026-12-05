@@ -295,6 +295,7 @@ async def _create_speech(request: Request, db: Session) -> Response:
     from ..mcp_server.resolve import resolve_profile
     from ..services import profiles
     from ..services.generation import release_generation_memory
+    from ..services.task_queue import generation_operation_gate
     from ..utils.chunked_tts import generate_chunked
 
     try:
@@ -344,46 +345,46 @@ async def _create_speech(request: Request, db: Session) -> Response:
     except ValueError as exc:
         raise OpenAIError(400, str(exc), param="model", code="engine_not_compatible") from exc
 
-    try:
-        await ensure_model_cached_or_raise(engine, model_size or "default")
-    except HTTPException as exc:
-        raise OpenAIError(
-            400,
-            f"The model for '{data.model}' (engine '{engine}') is not downloaded yet. "
-            "Download it in Voicebox → Models, or POST /models/load.",
-            param="model",
-            code="model_not_downloaded",
-        ) from exc
-    await load_engine_model(engine, model_size or "default")
-    tts_model = get_tts_backend_for_engine(engine)
+    async with generation_operation_gate():
+        try:
+            await ensure_model_cached_or_raise(engine, model_size or "default")
+        except HTTPException as exc:
+            raise OpenAIError(
+                400,
+                f"The model for '{data.model}' (engine '{engine}') is not downloaded yet. "
+                "Download it in Voicebox → Models, or POST /models/load.",
+                param="model",
+                code="model_not_downloaded",
+            ) from exc
+        await load_engine_model(engine, model_size or "default")
+        tts_model = get_tts_backend_for_engine(engine)
 
-    voice_prompt = await profiles.create_voice_prompt_for_profile(str(profile.id), db, engine=engine)
+        voice_prompt = await profiles.create_voice_prompt_for_profile(str(profile.id), db, engine=engine)
 
-    trim_fn = None
-    runaway_detector = None
-    if engine_needs_trim(engine):
-        from ..utils.audio import trim_tts_output
+        trim_fn = None
+        runaway_detector = None
+        if engine_needs_trim(engine):
+            from ..utils.audio import trim_tts_output
 
-        trim_fn = trim_tts_output
-    if engine_retries_runaway(engine):
-        from ..utils.audio import has_tts_runaway
+            trim_fn = trim_tts_output
+        if engine_retries_runaway(engine):
+            from ..utils.audio import has_tts_runaway
 
-        runaway_detector = has_tts_runaway
+            runaway_detector = has_tts_runaway
 
-    started = time.monotonic()
-    try:
-        audio, sample_rate = await generate_chunked(
-            tts_model,
-            data.input,
-            voice_prompt,
-            language=getattr(profile, "language", None) or "en",
-            instruct=data.instructions,
-            trim_fn=trim_fn,
-            runaway_detector=runaway_detector,
-        )
-    finally:
-        release_generation_memory(tts_model)
-
+        started = time.monotonic()
+        try:
+            audio, sample_rate = await generate_chunked(
+                tts_model,
+                data.input,
+                voice_prompt,
+                language=getattr(profile, "language", None) or "en",
+                instruct=data.instructions,
+                trim_fn=trim_fn,
+                runaway_detector=runaway_detector,
+            )
+        finally:
+            release_generation_memory(tts_model)
     if profile.effects_chain:
         import json
 

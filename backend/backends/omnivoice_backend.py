@@ -42,6 +42,7 @@ from .base import (
     is_model_cached,
     manual_seed,
     model_load_progress,
+    run_model_load_in_thread,
 )
 from ..utils.cache import cache_voice_prompt, get_cache_key, get_cached_voice_prompt
 
@@ -140,7 +141,7 @@ class OmniVoiceBackend:
         async with self._model_load_lock:
             if self.model is not None:
                 return
-            await asyncio.to_thread(self._load_model_sync)
+            await run_model_load_in_thread(self._load_model_sync)
 
     def _load_model_sync(self) -> None:
         model_name = "omnivoice"

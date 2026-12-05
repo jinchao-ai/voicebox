@@ -23,6 +23,7 @@ from .base import (
     combine_voice_prompts as _combine_voice_prompts,
     model_load_progress,
     patch_chatterbox_f32,
+    run_model_load_in_thread,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ class ChatterboxTTSBackend:
         async with self._model_load_lock:
             if self.model is not None:
                 return
-            await asyncio.to_thread(self._load_model_sync)
+            await run_model_load_in_thread(self._load_model_sync)
 
     def _load_model_sync(self):
         """Synchronous model loading."""

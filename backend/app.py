@@ -113,7 +113,7 @@ from .utils.platform_detect import get_backend_type
 from .utils.progress import get_progress_manager
 # Re-exported for backwards compatibility with callers importing it from here.
 from .utils.http import safe_content_disposition as safe_content_disposition
-from .services.task_queue import create_background_task, init_queue
+from .services.task_queue import create_background_task, init_queue, shutdown_queue, generation_operation_gate
 from .routes import register_routers
 
 
@@ -361,20 +361,22 @@ async def _run_startup(application: FastAPI) -> None:
 
 
 async def _run_shutdown() -> None:
-    """Unload models on lifespan exit."""
+    """Stop generation work before unloading models on lifespan exit."""
     logger.info("Voicebox server shutting down...")
-    try:
-        tts.unload_tts_model()
-    except Exception:
-        logger.exception("Failed to unload TTS model")
-    try:
-        transcribe.unload_whisper_model()
-    except Exception:
-        logger.exception("Failed to unload Whisper model")
-    try:
-        llm.unload_llm_model()
-    except Exception:
-        logger.exception("Failed to unload LLM model")
+    await shutdown_queue()
+    async with generation_operation_gate(allow_shutdown=True):
+        try:
+            tts.unload_tts_model()
+        except Exception:
+            logger.exception("Failed to unload TTS model")
+        try:
+            transcribe.unload_whisper_model()
+        except Exception:
+            logger.exception("Failed to unload Whisper model")
+        try:
+            llm.unload_llm_model()
+        except Exception:
+            logger.exception("Failed to unload LLM model")
 
 
 app = create_app()

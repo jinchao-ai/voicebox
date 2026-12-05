@@ -24,6 +24,7 @@ from .base import (
     manual_seed,
     combine_voice_prompts as _combine_voice_prompts,
     model_load_progress,
+    run_model_load_in_thread,
 )
 from ..utils.cache import get_cache_key, get_cached_voice_prompt, cache_voice_prompt
 
@@ -99,7 +100,7 @@ class LuxTTSBackend:
         if self.model is not None:
             return
 
-        await asyncio.to_thread(self._load_model_sync)
+        await run_model_load_in_thread(self._load_model_sync)
 
     def _load_model_sync(self):
         with _LUXTTS_LOAD_LOCK:

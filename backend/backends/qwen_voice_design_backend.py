@@ -28,6 +28,7 @@ from .base import (
     get_torch_device,
     combine_voice_prompts as _combine_voice_prompts,
     model_load_progress,
+    run_model_load_in_thread,
 )
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ class QwenVoiceDesignBackend:
             if self.model is not None and self._current_model_size != model_size:
                 self.unload_model()
 
-            await asyncio.to_thread(self._load_model_sync, model_size)
+            await run_model_load_in_thread(self._load_model_sync, model_size)
 
     # Alias for compatibility with the TTSBackend protocol
     load_model = load_model_async

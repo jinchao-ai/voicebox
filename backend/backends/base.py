@@ -5,6 +5,7 @@ Eliminates duplication of cache checking, device detection,
 voice prompt combination, and model loading progress tracking.
 """
 
+import asyncio
 import logging
 import os
 import platform
@@ -21,6 +22,24 @@ from ..utils.hf_progress import HFProgressTracker, create_hf_progress_callback
 from ..utils.tasks import get_task_manager
 
 logger = logging.getLogger(__name__)
+
+
+async def run_model_load_in_thread(func: Callable, /, *args, **kwargs):
+    """Wait for an in-flight loader thread before propagating cancellation."""
+    load_task = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
+    try:
+        return await asyncio.shield(load_task)
+    except asyncio.CancelledError:
+        while not load_task.done():
+            try:
+                await asyncio.shield(load_task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not load_task.cancelled():
+            load_task.exception()
+        raise
 
 
 def has_in_progress_download(blobs_dir: Path) -> bool:

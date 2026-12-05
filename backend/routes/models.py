@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import models
 from ..utils.platform_detect import get_backend_type
-from ..services.task_queue import create_background_task
+from ..services.task_queue import create_lifecycle_background_task, generation_operation_gate
 from ..utils.progress import get_progress_manager
 from ..utils.tasks import get_task_manager
 
@@ -87,17 +87,19 @@ async def load_model(
     if requested_name is not None:
         config = _resolve_model_config(requested_name)
         try:
-            result = get_model_load_func(config)()
-            if asyncio.iscoroutine(result):
-                await result
+            async with generation_operation_gate():
+                result = get_model_load_func(config)()
+                if asyncio.iscoroutine(result):
+                    await result
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e)) from e
         return {"message": f"Model {config.model_name} loaded successfully"}
 
     size = requested_size or DEFAULT_QWEN_MODEL_SIZE
     try:
-        tts_model = tts.get_tts_model()
-        await tts_model.load_model_async(size)
+        async with generation_operation_gate():
+            tts_model = tts.get_tts_model()
+            await tts_model.load_model_async(size)
         return {"message": f"Model {size} loaded successfully"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -120,7 +122,8 @@ async def unload_model(request: models.ModelLoadRequest | None = None):
     if requested_name is not None:
         config = _resolve_model_config(requested_name)
         try:
-            was_loaded = unload_model_by_config(config)
+            async with generation_operation_gate():
+                was_loaded = unload_model_by_config(config)
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e)) from e
         if not was_loaded:
@@ -128,7 +131,8 @@ async def unload_model(request: models.ModelLoadRequest | None = None):
         return {"message": f"Model {config.model_name} unloaded successfully"}
 
     try:
-        tts.unload_tts_model()
+        async with generation_operation_gate():
+            tts.unload_tts_model()
         return {"message": "Model unloaded successfully"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -144,7 +148,8 @@ async def unload_model_by_name(model_name: str):
         raise HTTPException(status_code=400, detail=f"Unknown model: {model_name}")
 
     try:
-        was_loaded = unload_model_by_config(config)
+        async with generation_operation_gate():
+            was_loaded = unload_model_by_config(config)
         if not was_loaded:
             return {"message": f"Model {model_name} is not loaded"}
         return {"message": f"Model {model_name} unloaded successfully"}
@@ -472,10 +477,14 @@ async def trigger_model_download(request: models.ModelDownloadRequest):
 
     async def download_in_background():
         try:
-            result = load_func()
-            if asyncio.iscoroutine(result):
-                await result
+            async with generation_operation_gate():
+                result = load_func()
+                if asyncio.iscoroutine(result):
+                    await result
             task_manager.complete_download(request.model_name)
+        except asyncio.CancelledError:
+            task_manager.cancel_download(request.model_name)
+            raise
         except Exception as e:
             task_manager.error_download(request.model_name, str(e))
 
@@ -489,7 +498,7 @@ async def trigger_model_download(request: models.ModelDownloadRequest):
         status="downloading",
     )
 
-    create_background_task(download_in_background())
+    create_lifecycle_background_task(download_in_background())
 
     return {"message": f"Model {request.model_name} download started"}
 

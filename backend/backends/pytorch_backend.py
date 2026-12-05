@@ -24,6 +24,7 @@ from .base import (
     manual_seed,
     combine_voice_prompts as _combine_voice_prompts,
     model_load_progress,
+    run_model_load_in_thread,
 )
 from ..utils.cache import get_cache_key, get_cached_voice_prompt, cache_voice_prompt
 from ..utils.audio import load_audio
@@ -98,7 +99,7 @@ class PyTorchTTSBackend:
             self.unload_model()
 
         # Run blocking load in thread pool
-        await asyncio.to_thread(self._load_model_sync, model_size)
+        await run_model_load_in_thread(self._load_model_sync, model_size)
 
     # Alias for compatibility
     load_model = load_model_async
@@ -299,7 +300,7 @@ class PyTorchSTTBackend:
         if self.model is not None and self.model_size == model_size:
             return
 
-        await asyncio.to_thread(self._load_model_sync, model_size)
+        await run_model_load_in_thread(self._load_model_sync, model_size)
 
     # Alias for compatibility
     load_model = load_model_async

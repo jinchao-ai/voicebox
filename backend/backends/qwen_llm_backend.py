@@ -19,6 +19,7 @@ from .base import (
     empty_mlx_cache,
     manual_seed,
     model_load_progress,
+    run_model_load_in_thread,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,7 @@ class PyTorchQwenLLMBackend:
         if self.model is not None and self._current_model_size != model_size:
             self.unload_model()
 
-        await asyncio.to_thread(self._load_model_sync, model_size)
+        await run_model_load_in_thread(self._load_model_sync, model_size)
 
     def _load_model_sync(self, model_size: str) -> None:
         import torch

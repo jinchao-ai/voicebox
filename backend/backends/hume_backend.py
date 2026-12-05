@@ -28,6 +28,7 @@ from .base import (
     manual_seed,
     combine_voice_prompts as _combine_voice_prompts,
     model_load_progress,
+    run_model_load_in_thread,
 )
 from ..utils.cache import get_cache_key, get_cached_voice_prompt, cache_voice_prompt
 
@@ -103,7 +104,7 @@ class HumeTadaBackend:
             if self.model is not None:
                 self.unload_model()
             self.model_size = model_size
-            await asyncio.to_thread(self._load_model_sync, model_size)
+            await run_model_load_in_thread(self._load_model_sync, model_size)
 
     def _load_model_sync(self, model_size: str = "1B"):
         """Synchronous model loading with progress tracking."""

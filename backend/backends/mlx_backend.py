@@ -21,9 +21,22 @@ logger = logging.getLogger(__name__)
 _mlx_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-worker")
 
 
-def _run_on_mlx_thread(func, *args):
+async def _run_on_mlx_thread(func, *args):
     loop = asyncio.get_running_loop()
-    return loop.run_in_executor(_mlx_executor, func, *args)
+    work = loop.run_in_executor(_mlx_executor, func, *args)
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        while not work.done():
+            try:
+                await asyncio.shield(work)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not work.cancelled():
+            work.exception()
+        raise
 
 # PATCH: Import and apply offline patch BEFORE any huggingface_hub usage
 # This prevents mlx_audio from making network requests when models are cached

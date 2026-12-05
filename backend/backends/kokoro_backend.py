@@ -29,6 +29,7 @@ from .base import (
     get_torch_device,
     combine_voice_prompts as _combine_voice_prompts,
     model_load_progress,
+    run_model_load_in_thread,
 )
 
 logger = logging.getLogger(__name__)
@@ -164,7 +165,7 @@ class KokoroTTSBackend:
         """Load the Kokoro model."""
         if self._model is not None:
             return
-        await asyncio.to_thread(self._load_model_sync)
+        await run_model_load_in_thread(self._load_model_sync)
 
     def _load_model_sync(self):
         """Synchronous model loading."""
